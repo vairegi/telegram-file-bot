@@ -58,14 +58,38 @@ class Message:
     def __init__(self, text):
         self.text = text
         self.from_user = SimpleNamespace(id=101)
+        self.chat = SimpleNamespace(type='private')
         self.replies = []
     async def reply(self, text, **kwargs):
         self.replies.append(text)
 
 
-async def invoke(handler, text):
+class State:
+    """aiogram FSMContext stand-in for v5.6's guided /addshortener."""
+    def __init__(self):
+        self._state, self._data = None, {}
+    async def set_state(self, value):
+        self._state = value if isinstance(value, str) else getattr(value, 'state', str(value))
+    async def get_state(self):
+        return self._state
+    async def set_data(self, data):
+        self._data = dict(data or {})
+    async def update_data(self, **kwargs):
+        self._data.update(kwargs)
+    async def get_data(self):
+        return dict(self._data)
+    async def clear(self):
+        self._state, self._data = None, {}
+
+
+async def invoke(handler, text, state=None):
     msg = Message(text)
-    await handler(msg)
+    try:
+        await handler(msg, state if state is not None else State())
+    except TypeError as exc:
+        if 'positional argument' not in str(exc):
+            raise
+        await handler(msg)
     return '\n'.join(msg.replies)
 
 
@@ -190,7 +214,7 @@ async def test_add_delete_readd_and_duplicate_validation(storage):
     assert 'Removed' in await invoke(cmds.cmd_delshortener, '/delshortener 2')
     await sh.add_provider('gplinks', GP)
     assert (await sh.get_providers())[-1]['enabled'] is True
-    for name, api, hosts in [('bad name', GP, []), ('bad', 'file:///tmp/x?url=', []),
+    for name, api, hosts in [('bad|name', GP, []), ('bad', 'file:///tmp/x?url=', []),
                              ('bad', 'https://x.com/api?url=DEST', []),
                              ('bad', GP, ['https://bad.com/path'])]:
         with pytest.raises(ValueError):

@@ -1,3 +1,43 @@
+## v5.6 — guided shortener setup and family-compatible endpoints (2026-12-06)
+- `/addshortener` with no arguments now asks three questions instead of
+  demanding one pipe-separated line: **domain → API key → title**. The bot
+  builds the `https://<host>/api?api=KEY&url=` template itself, because every
+  family shortener speaks the same shape.
+- Step 1 also accepts a **full API endpoint** (e.g.
+  `https://shortner-security.onrender.com/api/shorten/compat`). Its path is
+  kept as-is and only `api=<key>&url=` are added, so third-party protection
+  services that expose the family-compatible route work without new code.
+  Any other query parameters already on the pasted URL are preserved.
+- The title is a human label (spaces allowed, 40 chars max) and is what
+  `/shorteners` shows; duplicate titles are rejected case-insensitively.
+- Before saving, one real test link is minted. A wrong key or a dead endpoint
+  is reported with the provider's own error and **nothing is saved**; the bot
+  stays on the API-key step so the key can simply be re-sent. The minted link's
+  host is stored as a redirect host automatically (LinkGuard's finish2
+  allowlist needs the host the short link actually lives on, which for a
+  protection service is not the API host).
+- The API key is never echoed: only a masked form (`d068****3e2a`) is printed,
+  and `/shorteners` still shows hosts only. Keys are stored exactly as before
+  (plaintext in the provider settings JSON — no storage change).
+- The wizard runs in private chats only (admin-only) and holds its state in
+  memory; a restart mid-setup just ends that setup. `/cancel` ends it cleanly,
+  and an abandoned setup expires after 15 minutes so it never swallows a
+  later DM.
+- The one-line form `/addshortener title | API | hosts` still works, and
+  provider names are now validated as titles (spaces allowed; empty, `|`,
+  digits-only and >40 chars rejected).
+- Response parsing is provider-neutral: JSON `{"status":"success",
+  "shortenedUrl":…}`, plain-text URLs, and `{"status":"error","message":…}`
+  all behave the same for vplink, arolinks and a compat service. A non-JSON
+  answer now yields a clean error instead of a JSON parse traceback.
+- No new environment variables, no DB migration, no Cloudflare Worker change.
+- 58 new cases (local MongoDB + libsql, real local aiohttp shortener, real
+  built templates and real probe requests, plus an HTML well-formedness check
+  on every wizard message). Full suite: 378 passed with the same seven
+  pre-existing failures as pristine HEAD (320 passed there); the same numbers
+  hold when this ZIP is extracted over a clean checkout.
+  `test_nhentai_api_key.py` excluded from both runs.
+
 ## v5.5 — profile links, individual verification history and token gifts (2026-11-09)
 - Rich-table names now use documented username profile URLs or native
   RichTextTextMention nodes. Raw tg:// URLs are no longer used inside rich URL

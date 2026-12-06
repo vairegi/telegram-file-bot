@@ -13,9 +13,12 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 
 from aiogram import Router
 from aiogram.filters import Command
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import Message
 
 from ..services import linkguard as lg
@@ -243,34 +246,264 @@ async def cmd_shorteners(msg: Message) -> None:
     for i, p in enumerate(providers):
         state = "🟢 ACTIVE" if p["enabled"] else "⏸ PAUSED"
         hosts = ", ".join(p["hosts"]) or "—"
-        lines.append(f"<b>{i}. {esc(p['name'])}</b> · {state} · API: ✅ set\n"
-                     f"   Hosts: <code>{esc(hosts)}</code>")
+        lines.append(f"<b>{i}. {esc(p['name'])}</b> · {state}\n"
+                     f"   API: <code>{esc(sh.api_host(p['api']))}</code> · "
+                     f"Hosts: <code>{esc(hosts)}</code>")
     if not any(p["enabled"] for p in providers):
         lines.append("⚠️ No active shorteners. Downloads currently bypass the shortener gate.")
-    lines.append("\n/addshortener name | API | hosts\n"
-                 "/delshortener name-or-index\n/pause name-or-index\n/resume name-or-index\n"
-                 "Indices are zero-based and can change after removal; names are recommended.")
+    lines.append("\n/addshortener — guided setup (domain → API key → title)\n"
+                 "/addshortener title | API | hosts — one-line form\n"
+                 "/delshortener title-or-index\n/pause title-or-index\n/resume title-or-index\n"
+                 "Indices are zero-based and can change after removal; titles are recommended.")
     await msg.reply("\n".join(lines), parse_mode="HTML")
 
 
+# ---------------------------------------------------------------------------
+# v5.6: guided /addshortener — domain → API key → title.
+#
+# Every family shortener speaks GET https://<host>/api?api=KEY&url=<dest>, so
+# the bot builds the template itself instead of asking for one. Third-party
+# protection services that expose the family-compatible route (e.g.
+# LinkProtect's /api/shorten/compat?api=…&url=…) are added the same way: paste
+# the full endpoint at step 1 and the path is kept.
+# ---------------------------------------------------------------------------
+class AddShortener(StatesGroup):
+    endpoint = State()
+    api_key = State()
+    title = State()
+
+
+WIZARD_TTL_SEC = 15 * 60     # an abandoned setup stops listening after 15 min
+
+
+_ADD_BOX = ("<b>┌────────────────────┐\n"
+            "│  ➕ ADD SHORTENER  │\n"
+            "└────────────────────┘</b>\n")
+
+_ADD_DOMAIN_PROMPT = (
+    _ADD_BOX +
+    "<b>Step 1 of 3 — domain</b>\n"
+    "Send the shortener's domain:\n"
+    "<blockquote><code>vplink.in</code> · <code>arolinks.com</code> · "
+    "<code>liteshort.com</code></blockquote>\n"
+    "Or paste the full API endpoint when the service gives you one:\n"
+    "<blockquote><code>https://shortner-security.onrender.com/api/shorten/compat"
+    "</code></blockquote>\n"
+    "<i>/cancel at any step · the one-line form "
+    "<code>/addshortener title | API | hosts</code> still works.</i>")
+
+
+def _text_of(msg) -> str:
+    return (getattr(msg, "text", "") or "").strip()
+
+
+def _shape_html(base: str) -> str:
+    """The mint URL with placeholders, safe for Telegram HTML parsing."""
+    return f"{esc(base)}?api=<i>KEY</i>&amp;url=<i>LINK</i>"
+
+
+def _is_private(msg) -> bool:
+    chat = getattr(msg, "chat", None)
+    return getattr(chat, "type", "private") in (None, "private")
+
+
+async def _wizard_lost(msg, state: FSMContext) -> None:
+    await state.clear()
+    await msg.reply("⌛ That setup session expired. Start again with /addshortener.",
+                    parse_mode="HTML")
+
+
+async def _expired(msg, state: FSMContext, data: dict) -> bool:
+    """True when the setup was left open too long — never swallow a later DM."""
+    started = data.get("started_at")
+    if started and time.time() - float(started) > WIZARD_TTL_SEC:
+        await _wizard_lost(msg, state)
+        return True
+    return False
+
+
 @router.message(Command("addshortener"))
-async def cmd_addshortener(msg: Message) -> None:
+async def cmd_addshortener(msg: Message, state: FSMContext) -> None:
     if await _reject_non_admin(msg):
         return
-    parts = [p.strip() for p in _args(msg).split("|")]
-    if len(parts) not in (2, 3) or not parts[0] or not parts[1]:
-        await msg.reply("Usage: /addshortener name | https://example.com/api?api=KEY&url= | links.example.com",
-                        parse_mode=None)
+    raw = _args(msg)
+    if raw:
+        # One-line form (kept for scripts and muscle memory).
+        parts = [p.strip() for p in raw.split("|")]
+        if len(parts) not in (2, 3) or not parts[0] or not parts[1]:
+            await msg.reply(
+                "Usage: /addshortener title | https://example.com/api?api=KEY&url= | links.example.com\n"
+                "Or send /addshortener alone for the guided 3-step setup.",
+                parse_mode=None)
+            return
+        hosts = [h for h in re.split(r"[,\s]+", parts[2]) if h] if len(parts) == 3 else []
+        try:
+            provider = await sh.add_provider(parts[0], parts[1], hosts)
+        except ValueError as exc:
+            await msg.reply(f"❌ {esc(str(exc))}", parse_mode="HTML")
+            return
+        await _sync_hosts()
+        await state.clear()
+        await msg.reply(f"✅ Added <b>{esc(provider['name'])}</b> — ACTIVE. "
+                        "New verifications rotate through active providers only.",
+                        parse_mode="HTML")
         return
-    hosts = [h for h in re.split(r"[,\s]+", parts[2]) if h] if len(parts) == 3 else []
+
+    if not _is_private(msg):
+        await msg.reply("Run /addshortener in a private chat with me — the API key "
+                        "must never be posted in a group.", parse_mode="HTML")
+        return
+    await state.set_state(AddShortener.endpoint)
+    await state.set_data({"started_at": time.time()})
+    await msg.reply(_ADD_DOMAIN_PROMPT, parse_mode="HTML")
+
+
+@router.message(Command("cancel"))
+async def cmd_cancel_add(msg: Message, state: FSMContext) -> None:
+    current = await state.get_state()
+    if current and str(current).startswith("AddShortener"):
+        await state.clear()
+        await msg.reply("✖ Cancelled — nothing was saved.", parse_mode="HTML")
+        return
+    await msg.reply("Nothing to cancel.", parse_mode="HTML")
+
+
+@router.message(AddShortener.endpoint)
+async def add_step_domain(msg: Message, state: FSMContext) -> None:
+    if await _reject_non_admin(msg):
+        await state.clear()
+        return
+    text = _text_of(msg)
+    if text.startswith("/"):
+        return                      # another command: let its handler run
+    if await _expired(msg, state, await state.get_data()):
+        return
     try:
-        provider = await sh.add_provider(parts[0], parts[1], hosts)
+        base, host, custom = sh.normalize_endpoint(text)
     except ValueError as exc:
+        await msg.reply(f"❌ {esc(str(exc))}\n\nSend the domain again "
+                        "(e.g. <code>vplink.in</code>) or /cancel.", parse_mode="HTML")
+        return
+    await state.update_data(endpoint=base, host=host, custom=custom,
+                            started_at=time.time())
+    await state.set_state(AddShortener.api_key)
+    note = ("🔎 Custom API endpoint detected — its path is kept as-is.\n" if custom else "")
+    await msg.reply(
+        _ADD_BOX +
+        "<b>Step 2 of 3 — API key</b>\n"
+        f"{note}Domain: <b>{esc(host)}</b>\n"
+        f"Each link will be minted with:\n<code>{_shape_html(base)}</code>\n\n"
+        "Send the <b>API key / token</b> for this service.\n"
+        "<i>It is stored with the provider and never shown in the chat or "
+        "in /shorteners.</i>\n/cancel to stop.",
+        parse_mode="HTML")
+
+
+@router.message(AddShortener.api_key)
+async def add_step_key(msg: Message, state: FSMContext) -> None:
+    if await _reject_non_admin(msg):
+        await state.clear()
+        return
+    text = _text_of(msg)
+    if text.startswith("/"):
+        return
+    data = await state.get_data()
+    if await _expired(msg, state, data):
+        return
+    endpoint = data.get("endpoint")
+    if not endpoint:
+        await _wizard_lost(msg, state)
+        return
+    try:
+        template, host, custom = sh.build_api_template(endpoint, text)
+    except ValueError as exc:
+        await msg.reply(f"❌ {esc(str(exc))}\n\nSend the API key again — or /cancel.",
+                        parse_mode="HTML")
+        return
+    await state.update_data(template=template, started_at=time.time())
+    await state.set_state(AddShortener.title)
+    await msg.reply(
+        _ADD_BOX +
+        "<b>Step 3 of 3 — title</b>\n"
+        f"Saved: <b>{esc(host)}</b> · key <code>{esc(sh.mask_secret(text))}</code> ✅\n"
+        f"Call URL: <code>{esc(sh.mask_template(template))}</code>\n\n"
+        "Send the <b>title</b> — that is the name /shorteners shows "
+        "(e.g. <i>Vplink Main</i>, <i>LinkProtect</i>).\n"
+        "<i>Before saving I mint one real test link, so a wrong key is caught now "
+        "instead of at a user's download.</i>\n/cancel to stop.",
+        parse_mode="HTML")
+
+
+@router.message(AddShortener.title)
+async def add_step_title(msg: Message, state: FSMContext) -> None:
+    if await _reject_non_admin(msg):
+        await state.clear()
+        return
+    text = _text_of(msg)
+    if text.startswith("/"):
+        return
+    data = await state.get_data()
+    if await _expired(msg, state, data):
+        return
+    template, host = data.get("template"), data.get("host")
+    if not template or not host:
+        await _wizard_lost(msg, state)
+        return
+    try:
+        title = sh.validate_title(text)
+    except ValueError as exc:
+        await msg.reply(f"❌ {esc(str(exc))}\n\nSend the title again — or /cancel.",
+                        parse_mode="HTML")
+        return
+    if any(p["name"].casefold() == title.casefold() for p in await sh.get_providers()):
+        await msg.reply(f"❌ A shortener titled <b>{esc(title)}</b> already exists. "
+                        "Pick another title (/shorteners lists them) — or /cancel.",
+                        parse_mode="HTML")
+        return
+    try:
+        sh.validate_provider(title, template, [host])
+    except ValueError as exc:
+        await state.clear()
+        await msg.reply(f"❌ {esc(str(exc))}\nStart again with /addshortener.",
+                        parse_mode="HTML")
+        return
+
+    await msg.reply("⏳ Testing the credentials with one real link…", parse_mode="HTML")
+    ok, value = await sh.probe_shortener(template)
+    if not ok:
+        # Stay on the key step: a wrong key is the usual cause, and a provider
+        # that is temporarily down can be retried with the same key.
+        await state.set_state(AddShortener.api_key)
+        await state.update_data(started_at=time.time())
+        await msg.reply(
+            f"❌ <b>The test link failed — nothing was saved.</b>\n"
+            f"<blockquote>{esc(value)}</blockquote>\n"
+            f"Endpoint: <code>{esc(sh.mask_template(template))}</code>\n\n"
+            "Send the API key again to retry (or a corrected key). If the service "
+            "is simply down, try again later — /cancel to stop.",
+            parse_mode="HTML")
+        return
+
+    hosts = [host]
+    short_host = sh.api_host(value)
+    if short_host and short_host not in hosts:
+        hosts.append(short_host)      # the real redirect host (needed by LinkGuard)
+    try:
+        provider = await sh.add_provider(title, template, hosts)
+    except ValueError as exc:
+        await state.set_state(AddShortener.title)
         await msg.reply(f"❌ {esc(str(exc))}", parse_mode="HTML")
         return
+
+    await state.clear()
     await _sync_hosts()
-    await msg.reply(f"✅ Added <b>{esc(provider['name'])}</b> — ACTIVE. "
-                    "New verifications rotate through active providers only.", parse_mode="HTML")
+    await msg.reply(
+        f"✅ <b>{esc(provider['name'])}</b> added — 🟢 ACTIVE.\n"
+        f"Endpoint: <code>{esc(sh.mask_template(template))}</code>\n"
+        f"Redirect hosts: <code>{esc(', '.join(hosts))}</code>\n"
+        f"Test link: {esc(value)}\n\n"
+        "New verifications now rotate through the active providers — /shorteners.",
+        parse_mode="HTML")
 
 
 @router.message(Command("delshortener"))

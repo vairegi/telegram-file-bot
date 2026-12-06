@@ -5,6 +5,20 @@ into one or more **Main Channels**, splitting content into **cover posts** and t
 attached **PDFs**. Users tap **📥 Get File** on a Main-channel cover post to receive
 the cover + its PDFs in a DM, where each PDF has **❤️ Save / 🗑 Remove** buttons.
 
+## What's new in v5.6 — guided shortener setup
+- `/addshortener` alone now asks **domain → API key → title** and builds the
+  API template itself. No pipe separators to remember.
+  `/addshortener vplink.in`, send the key, send a title — done.
+- A full API endpoint works the same way at step 1, e.g.
+  `https://shortner-security.onrender.com/api/shorten/compat`: the path is
+  kept and `api=<key>&url=` is appended, so family-compatible protection
+  services need no code change.
+- One real test link is minted before saving. A bad key is reported with the
+  provider's own message and nothing is saved; the key can be re-sent.
+- The API key is never echoed back — only a masked form.
+- The one-line form `/addshortener title | API | hosts` still works.
+- No new env vars, no DB migration, no Worker change.
+
 ## What's new in v5.5 — verification insights and gifts
 - `/verified_users`: today's overview with working native profile mentions or
   public username profile links (subject to Telegram client/privacy rules).

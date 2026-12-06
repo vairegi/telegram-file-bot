@@ -69,6 +69,11 @@ def _host_of(url: str) -> str:
         return ""
 
 
+def api_host(api: str) -> str:
+    """Public host of a provider's API template (never the token)."""
+    return _host_of(api)
+
+
 def _providers_validated(rows):
     out, seen = [], set()
     for row in rows if isinstance(rows, list) else []:
@@ -198,10 +203,28 @@ async def _save_providers(old, new):
     await repo.set_setting_json(PROVIDERS_KEY, new)
 
 
+def validate_title(title) -> str:
+    """v5.6: the provider label is a human title (shown by /shorteners), not a
+    slug — spaces are fine, but it must stay one line, must not collide with
+    the numeric index form, and must not contain the command separator."""
+    title = str(title or "").strip()
+    if not title:
+        raise ValueError("Title cannot be empty.")
+    if len(title) > 40:
+        raise ValueError("Title is too long — use at most 40 characters.")
+    if any(ord(c) < 32 or ord(c) == 127 for c in title):
+        raise ValueError("Title must be a single line of text.")
+    if "|" in title:
+        raise ValueError("Title cannot contain the '|' character.")
+    if not re.search(r"[^\W_]", title):          # at least one letter/digit
+        raise ValueError("Title must contain letters or digits, not just symbols.")
+    if title.isdigit():
+        raise ValueError("Title cannot be only digits — it would be confused with a list index.")
+    return title
+
+
 def validate_provider(name, api, hosts):
-    name = str(name).strip()
-    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,39}", name):
-        raise ValueError("Name must start with a letter; use up to 40 letters, digits, _ or -.")
+    name = validate_title(name)
     parsed = urllib.parse.urlsplit(api)
     query = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
     if (parsed.scheme not in ("http", "https") or not parsed.hostname
@@ -216,6 +239,116 @@ def validate_provider(name, api, hosts):
         if host not in clean:
             clean.append(host)
     return {"name": name, "api": api, "hosts": clean, "enabled": True}
+
+
+# ---------------------------------------------------------------------------
+# v5.6: build a provider API template from a domain (or a full endpoint URL)
+# plus an API key. Every family shortener speaks the same shape:
+#     GET https://<host>/api?api=<KEY>&url=<destination>
+# so the admin no longer has to paste a template. The same builder handles
+# third-party protection services that expose the family-compatible route
+# (e.g. LinkProtect's https://<host>/api/shorten/compat?api=…&url=…).
+DEFAULT_API_PATH = "/api"
+PROBE_DESTINATION = "https://example.com/"
+MAX_API_KEY_LEN = 200
+
+
+def clean_api_key(key) -> str:
+    key = str(key or "").strip()
+    if not key:
+        raise ValueError("API key is empty.")
+    if len(key) > MAX_API_KEY_LEN:
+        raise ValueError("That is too long to be an API key (max 200 characters).")
+    if any(c.isspace() for c in key):
+        raise ValueError("The API key must not contain spaces — send only the key.")
+    if any(c in key for c in "&#?"):
+        raise ValueError("That is not a plain API key (it contains &, # or ?). "
+                         "Send only the key value.")
+    return key
+
+
+def normalize_endpoint(raw) -> tuple:
+    """Accept `vplink.in`, `https://vplink.in`, or a full endpoint URL such as
+    `https://shortner-security.onrender.com/api/shorten/compat`.
+
+    Returns (base_url, host, is_custom_endpoint). A bare domain gets the
+    standard `/api` path; a URL that already carries a path keeps it. Query
+    parameters are handled by build_api_template (api/url are replaced).
+    """
+    txt = str(raw or "").strip().strip("<>").strip()
+    if not txt:
+        raise ValueError("Send the shortener domain, e.g. vplink.in")
+    if "://" not in txt:
+        txt = "https://" + txt
+    try:
+        parsed = urllib.parse.urlsplit(txt)
+    except ValueError:
+        raise ValueError("That is not a valid domain or URL.")
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError("Only http:// and https:// endpoints are supported.")
+    host = (parsed.hostname or "").lower()
+    if not host or "." not in host:
+        raise ValueError("That does not look like a domain — try vplink.in")
+    if parsed.username or parsed.password:
+        raise ValueError("Do not put credentials in the URL — send the API key separately.")
+    has_path = parsed.path not in ("", "/")
+    path = parsed.path if has_path else DEFAULT_API_PATH
+    path = path.rstrip("/") if has_path else path
+    return f"{parsed.scheme}://{parsed.netloc}{path}", host, has_path
+
+
+def build_api_template(endpoint, api_key) -> tuple:
+    """Return (template, host, is_custom_endpoint).
+
+    The template always ends in the empty `url=` parameter, which is what
+    validate_provider() and make_short_url_for() append the destination to.
+    Any pre-existing query on a pasted URL is kept (except api/url, which are
+    rebuilt), so `...?format=json` survives.
+    """
+    base, host, custom = normalize_endpoint(endpoint)
+    key = clean_api_key(api_key)
+    query = urllib.parse.urlsplit(str(endpoint or "").strip() if "://" in str(endpoint or "")
+                                  else "https://" + str(endpoint or "").strip()).query
+    pairs = [(k, v) for k, v in urllib.parse.parse_qsl(query, keep_blank_values=True)
+             if k.lower() not in ("api", "url")]
+    query = urllib.parse.urlencode(pairs + [("api", key), ("url", "")])
+    return f"{base}?{query}", host, custom
+
+
+def mask_secret(value: str, keep: int = 4) -> str:
+    """Never echo a stored secret back into a chat message."""
+    value = str(value or "")
+    if len(value) <= keep * 2:
+        return "****"
+    return value[:4] + "****" + value[-keep:]
+
+
+def mask_template(template: str) -> str:
+    """Same call URL with the api token masked — safe to print."""
+    try:
+        return re.sub(r"(?i)([?&]api=)([^&]*)",
+                      lambda m: m.group(1) + mask_secret(
+                          urllib.parse.unquote(m.group(2))),
+                      str(template))
+    except Exception:
+        return "<endpoint>?api=****&url="
+
+
+async def probe_shortener(api_base: str, destination: str = PROBE_DESTINATION,
+                          timeout: int = 60):
+    """Mint ONE real link so a bad domain/key is caught before it goes live.
+
+    Returns (ok, value). On success value is the short link; on failure it is
+    the error text. The timeout is deliberately larger than the gate's: a
+    free-tier service (Render) can cold-start for ~50s on the first request.
+    """
+    try:
+        short = await make_short_url_for(api_base, destination,
+                                         timeout=timeout)
+        return True, short
+    except Exception as exc:
+        text = str(exc).strip() or type(exc).__name__
+        return False, text[:300]
 
 
 async def add_provider(name, api, hosts=(), replace_legacy=False):
@@ -445,27 +578,34 @@ async def make_short_url(destination: str) -> str:
     return await make_short_url_for(providers[0]["api"], destination)
 
 
-async def make_short_url_for(api_base: str, destination: str) -> str:
+async def make_short_url_for(api_base: str, destination: str,
+                             timeout: int = MAX_SECONDS_PER_VERIFY) -> str:
     """Wrap `destination` in a short link via the GIVEN API base (v5.1).
-    Auto-detects JSON {"status":"success","shortenedUrl":...} vs plain text."""
+    Auto-detects JSON {"status":"success","shortenedUrl":...} vs plain text.
+    v5.6: the family-compatible protection services answer the same way."""
     base = (api_base or "").strip()
     if not base:
         raise RuntimeError("shortener API not configured (/shortenerapi)")
     import aiohttp
     url = base + urllib.parse.quote(destination, safe="")
-    timeout = aiohttp.ClientTimeout(total=MAX_SECONDS_PER_VERIFY)
-    async with aiohttp.ClientSession(timeout=timeout) as sess:
+    tmo = aiohttp.ClientTimeout(total=timeout)
+    async with aiohttp.ClientSession(timeout=tmo) as sess:
         async with sess.get(url) as resp:
             body = (await resp.text()).strip()
     if body.startswith("{"):
         import json
-        data = json.loads(body)
+        try:
+            data = json.loads(body)
+        except ValueError:
+            raise RuntimeError(f"unexpected response: {body[:120]}")
+        if not isinstance(data, dict):
+            raise RuntimeError(f"unexpected response: {body[:120]}")
         if data.get("status") == "success" and data.get("shortenedUrl"):
-            return data["shortenedUrl"]
-        raise RuntimeError(f"vplink error: {data.get('message', body[:120])}")
+            return str(data["shortenedUrl"])
+        raise RuntimeError(f"shortener error: {data.get('message') or body[:120]}")
     if body.lower().startswith("http"):
         return body
-    raise RuntimeError(f"unexpected vplink response: {body[:120]}")
+    raise RuntimeError(f"unexpected response: {body[:120]}")
 
 
 # ---------------------------------------------------------------------------
@@ -590,7 +730,7 @@ async def send_gate(bot, user_id: int, code: str) -> bool:
         try:
             short = await make_short_url_for(api_base, destination)
         except Exception as e:
-            log.exception("vplink shorten failed: %s — failing OPEN", e)
+            log.exception("shortener shorten failed: %s — failing OPEN", e)
             return False  # never lock users out because the shortener API hiccuped
 
     button_url = linkguard_url or short

@@ -12,6 +12,7 @@ from aiohttp import web
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import BotCommand, BotCommandScopeAllPrivateChats, Update
 
 from .config import settings
@@ -33,7 +34,10 @@ log = logging.getLogger("main")
 
 
 # ------------------------- dispatcher -------------------------
-dp = Dispatcher()
+# v5.6: MemoryStorage backs the guided /addshortener wizard (domain → key →
+# title). It is per-process on purpose: state never touches the DB, and a
+# restart mid-setup simply ends that setup — the prompt says to restart it.
+dp = Dispatcher(storage=MemoryStorage())
 dp.include_router(channel_posts.router)
 dp.include_router(callbacks.router)
 dp.include_router(browse_cmds.router)
