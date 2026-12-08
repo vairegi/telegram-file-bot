@@ -168,6 +168,9 @@ INDEXES = {
         IndexModel([("user_id", ASCENDING)], name="idx_fav_user"),
     ],
     "user_directory": [],
+    "watermarks": [
+        IndexModel([("added_at", ASCENDING)], name="idx_wm_added"),
+    ],
     "user_strikes": [],
     "backup_progress": [],
     "backup_history": [

@@ -141,13 +141,13 @@ def test_admin_commands(monkeypatch, fake_settings):
         m = SimpleNamespace(text=text, from_user=SimpleNamespace(id=1), reply=_reply)
         verb = text.split()[0][1:]
         fn = {"shortener": shortener_cmds.cmd_shortener,
-              "shortenerapi": shortener_cmds.cmd_shortenerapi,
               "setverifytime": shortener_cmds.cmd_setverifytime,
               "shortenerbtn": shortener_cmds.cmd_shortenerbtn,
               "clearshortenerbtns": shortener_cmds.cmd_clearshortenerbtns}[verb]
         run(fn(m))
     call("/shortener on"); assert run(sh.is_enabled()) is True
-    call("/shortenerapi https://vplink.in/api?api=T&url=")
+    # v5.7: /shortenerapi is gone; the legacy setting is only read internally.
+    run(repo.set_setting("shortener_api", "https://vplink.in/api?api=T&url="))
     assert run(sh.get_api_base()) == "https://vplink.in/api?api=T&url="
     call("/setverifytime 12"); assert run(sh.get_ttl_hours()) == 12.0
     call("/shortenerbtn 💎 Premium | https://t.me/p")
@@ -227,17 +227,6 @@ def test_shortener_status_replies_cleanly(monkeypatch, fake_settings):
     assert "coroutine" not in replies[0]
     assert "SECRET" not in replies[0]          # API base never echoed
     assert "ON ✅" in replies[0]
-
-
-def test_shortenerapi_no_arg_hides_token(monkeypatch, fake_settings):
-    run(repo.set_setting("shortener_api", "https://vplink.in/api?api=SECRET&url="))
-    monkeypatch.setattr(shortener_cmds, "_reject_non_admin",
-                        lambda m: asyncio.sleep(0, result=False))
-    replies = []
-    async def _reply(t, **kw): replies.append(str(t))
-    m = SimpleNamespace(text="/shortenerapi", from_user=SimpleNamespace(id=1), reply=_reply)
-    run(shortener_cmds.cmd_shortenerapi(m))
-    assert replies and "SECRET" not in replies[0]
 
 
 # ---- v4.3.7: gate cleanup ----

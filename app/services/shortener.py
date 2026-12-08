@@ -115,18 +115,6 @@ async def active_providers() -> list:
     return [p for p in await get_providers() if p["enabled"]]
 
 
-async def all_provider_hosts() -> list:
-    # Retain paused hosts for outstanding links; removed hosts in already
-    # minted worker grants are also unaffected by this bot-only change.
-    seen, out = set(), []
-    for p in await get_providers():
-        for h in [_host_of(p["api"])] + p["hosts"]:
-            if h and h not in seen:
-                seen.add(h)
-                out.append(h)
-    return out
-
-
 def _cursor_index(providers, cursor):
     if isinstance(cursor, str) and not cursor.isdigit():
         return next((i for i, p in enumerate(providers)
@@ -659,7 +647,7 @@ async def send_gate(bot, user_id: int, code: str) -> bool:
     if await is_verified(user_id):
         return False
     # Select from one configuration snapshot. Paused/deleted providers are
-    # never used as error fallbacks, including the LinkGuard fallback path.
+    # never used as error fallbacks, including the compatibility path.
     providers = await get_providers()
     rot = (await repo.get_setting_json(ROTATION_KEY, {})) or {}
     start = _cursor_index(providers, rot.get(str(int(user_id)), 0))
@@ -686,54 +674,13 @@ async def send_gate(bot, user_id: int, code: str) -> bool:
         return False
     destination = f"https://t.me/{username}?start=verify_{tok}"
 
-    # v5.0: Three-Door chain (fail-open on every hop). When LinkGuard is
-    # enabled AND configured AND the worker answers, the gate button leads to
-    # the PUBLIC worker slug: /<slug> (Turnstile) -> /finish (entry token)
-    # -> shortener -> /finish2 (grant) -> the deep link below. The raw
-    # verify_<tok> deep link never leaves the server.
-    short: str | None = None
-    linkguard_url: str | None = None
+    # v5.7: the extra worker hop is gone. The gate wraps the deep link with
+    # the rotation picked for this user (v4.x behaviour, unchanged since v5.1).
     try:
-        from . import linkguard as _lg
-        if await _lg.enabled() and await _lg.is_configured():
-            # v5.1: the allowlist covers EVERY provider (API hosts + declared
-            # redirect hosts) + manual extras — the rotation may route this
-            # user through any configured shortener.
-            extras = (await repo.get_setting_json(
-                "linkguard_ref_hosts_extra", [])) or []
-            ref_hosts = []
-            for h in (await all_provider_hosts()) + [str(x).strip().lower()
-                                                     for x in extras]:
-                if h and h not in ref_hosts:
-                    ref_hosts.append(h)
-            g = await _lg.mint_return_grant(destination, ref_hosts=ref_hosts)
-            if g and g.get("finish2_url"):
-                try:
-                    finish2_short = await make_short_url_for(
-                        api_base, g["finish2_url"])
-                except Exception as e:
-                    log.warning("linkguard: shorten(finish2) failed: %s — "
-                                "falling back to direct deep-link flow", e)
-                    finish2_short = None
-                if finish2_short:
-                    p = await _lg.mint(finish2_short, grant_slug=g.get("slug"))
-                    if p and p.get("url"):
-                        linkguard_url = p["url"]
-            if linkguard_url is None:
-                log.warning("linkguard: mint chain incomplete — fail-open")
+        button_url = await make_short_url_for(api_base, destination)
     except Exception as e:
-        log.exception("linkguard chain crashed — fail-open: %s", e)
-
-    if linkguard_url is None:
-        # Original v4.x behaviour: shortener wraps the deep link directly
-        # (v5.1: via whichever provider the rotation selected for this user).
-        try:
-            short = await make_short_url_for(api_base, destination)
-        except Exception as e:
-            log.exception("shortener shorten failed: %s — failing OPEN", e)
-            return False  # never lock users out because the shortener API hiccuped
-
-    button_url = linkguard_url or short
+        log.exception("shortener shorten failed: %s — failing OPEN", e)
+        return False  # never lock users out because the shortener API hiccuped
     rows = [[InlineKeyboardButton(text="🔓 Verify & Unlock", url=button_url)]]
     for label, url in await get_secondary_buttons():
         rows.append([InlineKeyboardButton(text=label, url=url)])

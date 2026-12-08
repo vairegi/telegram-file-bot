@@ -31,7 +31,7 @@ from typing import List, Optional
 from aiogram import Bot
 from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-from . import repo, tg
+from . import repo, tg, watermarks
 from ..config import settings
 from ..utils import esc, clean_caption, first_line, source_link
 
@@ -344,6 +344,49 @@ async def _obtain_bot_file_id(bot: Bot, cover: dict) -> Optional[str]:
 
 
 # ============================================================================
+# v5.7: watermark variants (fail-open)
+# ============================================================================
+_WM_BYTES_CACHE: dict[str, bytes] = {}
+
+
+async def _watermark_bytes(bot: Bot, cover: dict, file_id: Optional[str]) -> Optional[bytes]:
+    """Newest random watermark applied to this cover, or None.
+
+    0 saved watermarks → None (post as-is). A missing file, an unreadable
+    image or a Pillow error → None (post as-is; a watermark must never drop
+    a post). The watermark image itself is cached per file_id.
+    """
+    try:
+        wm = await watermarks.pick_watermark()
+    except Exception as e:
+        log.warning("watermark lookup failed: %s", e)
+        return None
+    if not wm:
+        return None
+    src = (file_id or (cover.get("file_id") or "")).strip()
+    if not src:
+        return None
+    try:
+        base = await watermarks.download(bot, src)
+        if not base:
+            return None
+        mark = _WM_BYTES_CACHE.get(str(wm["file_id"]))
+        if mark is None:
+            mark = await watermarks.download(bot, str(wm["file_id"]))
+            if not mark:
+                return None
+            if len(_WM_BYTES_CACHE) >= 16:
+                _WM_BYTES_CACHE.clear()
+            _WM_BYTES_CACHE[str(wm["file_id"])] = mark
+        return watermarks.render(base, mark, float(wm["position_x"]),
+                                 float(wm["position_y"]),
+                                 float(wm["size_pct"]), int(wm["opacity"]))
+    except Exception as e:
+        log.warning("watermark apply failed for post id=%s: %s", cover.get("id"), e)
+        return None
+
+
+# ============================================================================
 # Publish
 # ============================================================================
 async def publish_cover_to_mains(bot: Bot, cover: dict) -> List[dict]:
@@ -377,7 +420,22 @@ async def publish_cover_to_mains(bot: Bot, cover: dict) -> List[dict]:
         else:
             file_id = (cover.get("file_id") or "").strip() or None
 
+    # v5.7: one random watermark per post, rendered once for every main
+    # channel. Video covers are posted unchanged (Pillow is image-only).
+    wm_bytes: Optional[bytes] = None
+    if media_kind == "photo":
+        wm_bytes = await _watermark_bytes(bot, cover, file_id)
+
     async def _send(main_chat_id: int):
+        # Watermarked upload: same caption/keyboard/spoiler as the file_id path.
+        if media_kind == "photo" and wm_bytes:
+            from aiogram.types import BufferedInputFile
+            return await tg.send_photo(
+                bot, chat_id=main_chat_id,
+                photo=BufferedInputFile(wm_bytes, filename="cover.jpg"),
+                caption=caption, reply_markup=kb, protect_content=protect,
+                has_spoiler=spoiler_on,
+            )
         # Spoiler-capable path: sendPhoto / sendVideo with has_spoiler
         if media_kind == "photo" and file_id:
             return await tg.send_photo(

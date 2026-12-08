@@ -1,7 +1,6 @@
-"""v4.3: admin commands for the VPLINK shortener verification gate.
+"""v4.3: admin commands for the shortener verification gate.
 
   /shortener on|off|status     toggle + inspect the gate
-  /shortenerapi <url>          VPLINK api base (…?api=TOKEN&url=)
   /setverifytime <hours>       how long one verify unlocks (default 6, 1-168)
   /shortenermsg <text>         landing-page/overlay heading (clear = default)
   /shortenerbotmsg <text>      bot-DM gate text (clear = default)
@@ -21,7 +20,6 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import Message
 
-from ..services import linkguard as lg
 from ..services import repo, shortener as sh
 from ..utils import esc
 from .setup_cmds import _reject_non_admin
@@ -74,47 +72,10 @@ async def cmd_shortener(msg: Message) -> None:
         f"providers (rotation): <b>{len(await sh.get_providers())}</b> — /shorteners\n"
         f"live tokens: <b>{await sh.token_count()}</b> · "
         f"unlocked users (DB): <b>{await sh.unlocked_count()}</b>\n\n"
-        "<i>/shortener on · /shortener off · /shortenerapi · /setverifytime · "
-        "/shortenermsg · /shortenerbotmsg · /verifymsg · /shortenerbtn · "
-        "/clearshortenerbtns</i>",
+        "<i>/shortener on · /shortener off · /setverifytime · /shortenermsg · "
+        "/shortenerbotmsg · /verifymsg · /shortenerbtn · "
+        "/clearshortenerbtns · /addshortener</i>",
         parse_mode="HTML")
-
-
-@router.message(Command("shortenerapi"))
-async def cmd_shortenerapi(msg: Message) -> None:
-    if await _reject_non_admin(msg):
-        return
-    val = _args(msg)
-    if not val:
-        cur = await sh.get_api_base()
-        await msg.reply(
-            ("Current API base: "
-            + ("✅ set (hidden — it contains your token)" if cur else "<i>(not set)</i>"))
-            + "\n\nSet it with:\n<code>/shortenerapi https://vplink.in/api?api=YOUR_TOKEN&url=</code>\n"
-              "(end with the empty <code>url=</code> param — the destination is appended automatically)",
-            parse_mode="HTML")
-        return
-    if "url=" not in val or not val.startswith("http"):
-        await msg.reply("❌ Expected a full template like "
-                        "<code>https://vplink.in/api?api=TOKEN&url=</code>", parse_mode="HTML")
-        return
-    try:
-        await sh.add_provider("vplink", val, replace_legacy=True)
-    except ValueError as exc:
-        await msg.reply(f"❌ {esc(str(exc))}", parse_mode="HTML")
-        return
-    await repo.set_setting("shortener_api", val)
-
-    # v5.0: re-push the shortener host into LinkGuard's finish2 referer
-    # allowlist whenever the API base changes. No-op when LinkGuard is
-    # off/unreachable (fail-open).
-    try:
-        if await lg.is_configured():
-            from ..handlers.linkguard_cmds import push_ref_hosts
-            await push_ref_hosts()
-    except Exception:
-        pass
-    await msg.reply("✅ Shortener API saved. Test it with /shortener status.")
 
 
 @router.message(Command("setverifytime"))
@@ -228,15 +189,6 @@ async def _cmd_banlist_v47_stub(msg: Message) -> None:  # noqa: E501 (kept for c
 # ---------------------------------------------------------------------------
 # v5.4: all providers are removable and independently pausable.
 # ---------------------------------------------------------------------------
-async def _sync_hosts():
-    try:
-        if await lg.is_configured():
-            from .linkguard_cmds import push_ref_hosts
-            await push_ref_hosts()
-    except Exception:
-        log.warning("LinkGuard host sync unavailable; provider settings saved")
-
-
 @router.message(Command("shorteners"))
 async def cmd_shorteners(msg: Message) -> None:
     if await _reject_non_admin(msg):
@@ -342,7 +294,6 @@ async def cmd_addshortener(msg: Message, state: FSMContext) -> None:
         except ValueError as exc:
             await msg.reply(f"❌ {esc(str(exc))}", parse_mode="HTML")
             return
-        await _sync_hosts()
         await state.clear()
         await msg.reply(f"✅ Added <b>{esc(provider['name'])}</b> — ACTIVE. "
                         "New verifications rotate through active providers only.",
@@ -361,7 +312,8 @@ async def cmd_addshortener(msg: Message, state: FSMContext) -> None:
 @router.message(Command("cancel"))
 async def cmd_cancel_add(msg: Message, state: FSMContext) -> None:
     current = await state.get_state()
-    if current and str(current).startswith("AddShortener"):
+    # v5.7: one shared /cancel for every wizard that keeps 15-minute state.
+    if current and str(current).startswith(("AddShortener", "Watermark")):
         await state.clear()
         await msg.reply("✖ Cancelled — nothing was saved.", parse_mode="HTML")
         return
@@ -487,7 +439,7 @@ async def add_step_title(msg: Message, state: FSMContext) -> None:
     hosts = [host]
     short_host = sh.api_host(value)
     if short_host and short_host not in hosts:
-        hosts.append(short_host)      # the real redirect host (needed by LinkGuard)
+        hosts.append(short_host)      # the real host the short link lives on
     try:
         provider = await sh.add_provider(title, template, hosts)
     except ValueError as exc:
@@ -496,7 +448,6 @@ async def add_step_title(msg: Message, state: FSMContext) -> None:
         return
 
     await state.clear()
-    await _sync_hosts()
     await msg.reply(
         f"✅ <b>{esc(provider['name'])}</b> added — 🟢 ACTIVE.\n"
         f"Endpoint: <code>{esc(sh.mask_template(template))}</code>\n"
@@ -518,7 +469,6 @@ async def cmd_delshortener(msg: Message) -> None:
     except ValueError as exc:
         await msg.reply(f"❌ {esc(str(exc))}", parse_mode="HTML")
         return
-    await _sync_hosts()
     text = f"🗑 Removed <b>{esc(provider['name'])}</b>. No new links will use this provider."
     if not await sh.active_providers():
         text += "\n⚠️ No active shorteners remain — downloads now bypass the shortener gate."

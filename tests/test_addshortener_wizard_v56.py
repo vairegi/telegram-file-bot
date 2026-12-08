@@ -17,7 +17,7 @@ from aiohttp import web
 from app import db, mongo_db
 from app.config import settings
 from app.handlers import shortener_cmds as cmds
-from app.services import linkguard as lg, posting
+from app.services import posting
 from app.services import repo
 from app.services import shortener as sh
 
@@ -46,11 +46,7 @@ async def storage(request, monkeypatch, tmp_path):
     async def admin(_):
         return False
 
-    async def not_configured():
-        return False
-
     monkeypatch.setattr(cmds, "_reject_non_admin", admin)
-    monkeypatch.setattr(lg, "is_configured", not_configured)
     yield mode
     if mode == "mongo":
         await mongo_db._client.drop_database(settings.mongodb_db_name)

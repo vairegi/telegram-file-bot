@@ -12,7 +12,7 @@ import pytest_asyncio
 
 from app import db, mongo_db
 from app.config import settings
-from app.services import repo, shortener as sh, posting, linkguard as lg, tokens
+from app.services import repo, shortener as sh, posting, tokens
 from app.handlers import shortener_cmds as cmds
 
 VP = 'https://vplink.in/api?api=TEST_VP&url='
@@ -39,9 +39,7 @@ async def storage(request, monkeypatch, tmp_path):
         db.reset_conn()
         db.init_schema()
     async def admin(_): return False
-    async def unconfigured(): return False
     monkeypatch.setattr(cmds, '_reject_non_admin', admin)
-    monkeypatch.setattr(lg, 'is_configured', unconfigured)
     await repo.set_setting('shortener_api', VP)
     await repo.set_setting_json('shortener_providers', [
         {'name': 'arolinks', 'api': ARO, 'hosts': ['links.arolinks.com']}])
@@ -246,18 +244,6 @@ async def test_list_statuses_and_hide_api_tokens(storage):
 
 
 @pytest.mark.asyncio
-async def test_legacy_api_updates_registry_preserving_paused_state(storage):
-    await sh.set_provider_enabled('vplink', False)
-    new_api = VP.replace('TEST_VP', 'NEW_TEST')
-    assert 'saved' in await invoke(cmds.cmd_shortenerapi, '/shortenerapi ' + new_api)
-    assert await sh.get_api_base() == new_api
-    assert (await sh.get_providers())[0]['enabled'] is False
-    await sh.remove_provider('vplink')
-    await invoke(cmds.cmd_shortenerapi, '/shortenerapi ' + VP)
-    assert [p['name'] for p in await sh.get_providers()] == ['arolinks', 'vplink']
-
-
-@pytest.mark.asyncio
 async def test_wallet_untouched_by_provider_edits(storage):
     wallet = await tokens.grant(101, 3)
     before = await tokens.get_wallet(101)
@@ -281,8 +267,10 @@ async def test_all_paused_gate_does_not_call_any_shortener(storage, monkeypatch)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize('guard', ['off', 'on', 'unreachable', 'shortener_error'])
+@pytest.mark.parametrize('guard', ['off', 'shortener_error'])
 async def test_actual_gate_never_falls_back_to_paused_provider(storage, monkeypatch, guard):
+    """v5.7: LinkGuard is gone; the gate wraps the deep link with the active
+    provider only, and a shortener outage still fails OPEN."""
     await repo.set_setting('shortener_enabled', '1')
     await sh.set_provider_enabled('vplink', False)
     calls, sent = [], []
@@ -293,30 +281,18 @@ async def test_actual_gate_never_falls_back_to_paused_provider(storage, monkeypa
         if guard == 'shortener_error':
             raise RuntimeError('Simulated shortener outage')
         return 'https://arolinks.com/test'
-    async def yes(): return True
-    async def enabled(): return guard != 'off'
-    async def grant(dest, ref_hosts):
-        assert 'links.arolinks.com' in ref_hosts
-        if guard == 'unreachable': return None
-        return {'finish2_url': 'https://worker.example/finish2', 'slug': 'grant'}
-    async def mint(url, grant_slug):
-        return {'url': 'https://worker.example/public'}
     async def send_message(**kwargs):
         sent.append(kwargs)
         return SimpleNamespace(message_id=None)
     monkeypatch.setattr(posting, 'get_bot_username', username)
     monkeypatch.setattr(sh, 'new_token', token)
     monkeypatch.setattr(sh, 'make_short_url_for', make_url)
-    monkeypatch.setattr(lg, 'enabled', enabled)
-    monkeypatch.setattr(lg, 'is_configured', yes)
-    monkeypatch.setattr(lg, 'mint_return_grant', grant)
-    monkeypatch.setattr(lg, 'mint', mint)
     result = await sh.send_gate(SimpleNamespace(send_message=send_message), 101, 'post')
     assert result is (guard != 'shortener_error')
     assert calls and all(api == ARO for api, _ in calls)
     if guard != 'shortener_error':
         url = sent[0]['reply_markup'].inline_keyboard[0][0].url
-        assert url == ('https://worker.example/public' if guard == 'on' else 'https://arolinks.com/test')
+        assert url == 'https://arolinks.com/test'
 
 
 @pytest.mark.asyncio

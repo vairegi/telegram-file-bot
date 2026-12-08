@@ -4,7 +4,6 @@
   * Per-user rotation pointer advances AFTER each successful solve
     (_mark_verified) and wraps around; 4 AM wallet expiry does NOT reset it.
   * send_gate uses the provider AT the user's pointer (fail-open everywhere).
-  * all_provider_hosts() feeds the LinkGuard finish2 referer allowlist.
 """
 from __future__ import annotations
 
@@ -16,7 +15,6 @@ import pytest
 
 sys.path.insert(0, "/home/user/ms/telegram-file-bot")
 
-from app.services import linkguard as lg          # noqa: E402
 from app.services import repo                     # noqa: E402
 from app.services import shortener as sh          # noqa: E402
 from app.services import tokens as _tokens        # noqa: E402
@@ -98,12 +96,6 @@ class TestProviderRegistry:
         fake_settings["shortener_providers"].append({"api": GPLINKS_API})
         names = [p["name"] for p in run(sh.get_providers())]
         assert "broken" not in names and len(names) == 2
-
-    def test_all_provider_hosts_merges_everything(self, fake_settings):
-        _two_providers(fake_settings)
-        hosts = run(sh.all_provider_hosts())
-        assert hosts == ["vplink.in", "arolinks.com", "links.arolinks.com"]
-
 
 async def _noop_grant(*a, **k):
     return {"tokens": 11, "expiry": 0.0}
@@ -226,25 +218,3 @@ class TestGateProviderSelection:
         monkeypatch.setattr(sh, "is_verified", _false)
         assert run(sh.send_gate(_FakeBot(), 42, "abc")) is False
 
-    def test_linkguard_refhosts_cover_all_providers(self, fake_settings, monkeypatch):
-        self._prime(fake_settings, monkeypatch, pointer=1)
-        fake_settings["linkguard_enabled"] = "1"
-        fake_settings["linkguard_base"] = "https://w.example.workers.dev"
-        fake_settings["linkguard_key"] = "k" * 16
-        calls = []
-
-        async def fake_mint2(url, ref_hosts=None, ttl_hours=168):
-            calls.append({"url": url, "ref_hosts": ref_hosts})
-            return None                              # abort chain -> fail-open
-
-        monkeypatch.setattr(lg, "mint_return_grant", fake_mint2)
-
-        async def fake_short(api_base, url):
-            return "https://short.test/x"
-
-        monkeypatch.setattr(sh, "make_short_url_for", fake_short)
-        assert run(sh.send_gate(_FakeBot(), 42, "abc")) is True
-        hosts = calls[0]["ref_hosts"]
-        assert "vplink.in" in hosts
-        assert "arolinks.com" in hosts
-        assert "links.arolinks.com" in hosts

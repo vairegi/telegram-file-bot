@@ -13,7 +13,7 @@ import pytest_asyncio
 from app import db, mongo_db
 from app.config import settings
 from app.services import repo, tokens, shortener as sh, richlists as rl, gifts
-from app.services import verification_history as vh, browse, posting, linkguard
+from app.services import verification_history as vh, browse, posting
 from app.handlers import gift_cmds as gc, richlist_cmds as rc, setup_cmds, callbacks
 
 
@@ -131,7 +131,6 @@ async def test_gate_metadata_actual_provider_and_redemption_snapshot(storage, mo
     async def off(): return False
     monkeypatch.setattr(posting, 'get_bot_username', username)
     monkeypatch.setattr(sh, 'make_short_url_for', shorten)
-    monkeypatch.setattr(linkguard, 'enabled', off)
     bot = Bot()
     assert await sh.send_gate(bot, 101, 'post') is True
     if storage == 'mongo':

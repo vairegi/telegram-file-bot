@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import re
 
 from aiogram import Bot, Router
 from aiogram.filters import Command
@@ -47,6 +48,47 @@ async def cmd_verified_users(msg: Message, bot: Bot) -> None:
     if await _reject_non_admin(msg):
         return
     args = (msg.text or "").split()[1:]
+    if args and re.fullmatch(r"\d+d", args[0], re.IGNORECASE):
+        # v5.7: /verified_users 1d .. 7d — one past IST day per command.
+        try:
+            if len(args) > 2:
+                raise ValueError
+            offset = int(args[0][:-1])
+            page = int(args[1]) if len(args) == 2 else 1
+            if not (1 <= offset <= richlists.MAX_DAY_OFFSET) or page <= 0:
+                raise ValueError
+        except ValueError:
+            await msg.reply(
+                "Usage: <code>/verified_users [1d–7d] [page]</code>\n"
+                "1d = yesterday, 2d = the day before … 7d (IST days, "
+                f"{richlists.DAY_PAGE_SIZE} users per page).\n"
+                "Or <code>/verified_users [user_id] [page]</code> for one "
+                "user's history.", parse_mode="HTML")
+            return
+        try:
+            rm, plain, users, solves = await richlists.build_verified_list(offset, page)
+        except Exception:
+            log.exception("day-range verification list failed")
+            await msg.reply("❌ /verified_users hit an error — check logs.")
+            return
+        if users == 0:
+            day = richlists._ist_day_of_offset(offset)
+            await msg.reply(f"✅ Verified users — {day} ({offset}d ago): "
+                            f"0 users · 0 verifications")
+            return
+        pages = max(1, (users + richlists.DAY_PAGE_SIZE - 1) // richlists.DAY_PAGE_SIZE)
+        if page > pages:
+            day = richlists._ist_day_of_offset(offset)
+            await msg.reply(
+                f"ℹ️ {day} ({offset}d ago) has {users} user(s) on "
+                f"{pages} page(s) — there is no page {page}.\n"
+                f"Try <code>/verified_users {offset}d {pages}</code>.",
+                parse_mode="HTML")
+            return
+        await richlists.send_rich_or_plain(bot, msg.chat.id, rm, plain,
+                                           reply_to=getattr(msg, "message_id", 0))
+        return
+
     if args:
         try:
             if len(args) > 2:
@@ -56,7 +98,8 @@ async def cmd_verified_users(msg: Message, bot: Bot) -> None:
             if uid <= 0 or page <= 0:
                 raise ValueError
         except ValueError:
-            await msg.reply("Usage: /verified_users [positive_user_id] [page]")
+            await msg.reply("Usage: /verified_users [1d–7d] [page] · "
+                            "/verified_users [positive_user_id] [page]")
             return
         try:
             rm, plain = await richlists.build_verified_user(uid, page)

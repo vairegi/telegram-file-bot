@@ -2006,6 +2006,58 @@ async def recent_published_covers(limit: int = 400, exclude_id: int = 0) -> List
 
 
 # ============================================================================
+# v5.7: newest photo cover — used by the /setwatermark preview and
+# /listwatermarks Preview button (applying a watermark to a real cover).
+# ============================================================================
+_PREVIEW_FIELDS = ["code", "media_kind", "file_id", "caption", "post_number",
+                   "published_at"]
+
+
+async def latest_photo_cover(published_only: bool = False) -> Optional[dict]:
+    """Newest photo cover with a Telegram file_id the bot can fetch.
+
+    published_only=False prefers a published cover but falls back to the most
+    recently ingested queued cover, so a fresh installation can still preview.
+    """
+    if _mongo():
+        from .. import mongo_db
+
+        async def _op(db):
+            base = {"kind": "cover", "media_kind": "photo",
+                    "file_id": {"$nin": [None, ""]}}
+            if published_only:
+                base["published_at"] = {"$ne": None}
+                doc = await db.posts.find_one(base, sort=[("post_number", -1)])
+            else:
+                doc = await db.posts.find_one(
+                    {**base, "published_at": {"$ne": None}},
+                    sort=[("post_number", -1)])
+                if doc is None:
+                    doc = await db.posts.find_one(base, sort=[("_id", -1)])
+            return doc
+        doc = await mongo_db.with_retry(_op)
+        return _row(doc, "id", _PREVIEW_FIELDS) if doc else None
+
+    where = ("kind='cover' AND media_kind='photo' "
+             "AND file_id IS NOT NULL AND file_id != ''")
+    if published_only:
+        row = query_one(
+            f"SELECT id, {', '.join(_PREVIEW_FIELDS)} FROM posts "
+            f"WHERE {where} AND published_at IS NOT NULL "
+            "ORDER BY post_number DESC LIMIT 1")
+        return row
+    row = query_one(
+        f"SELECT id, {', '.join(_PREVIEW_FIELDS)} FROM posts "
+        f"WHERE {where} AND published_at IS NOT NULL "
+        "ORDER BY post_number DESC LIMIT 1")
+    if row is None:
+        row = query_one(
+            f"SELECT id, {', '.join(_PREVIEW_FIELDS)} FROM posts "
+            f"WHERE {where} ORDER BY id DESC LIMIT 1")
+    return row
+
+
+# ============================================================================
 # v4.3.1: persistent shortener verification stamps (restart-proof).
 # Mongo: `verified_users` collection. Turso/dormant: JSON in settings (works
 # for a few hundred users — fine as a dormant fallback path).

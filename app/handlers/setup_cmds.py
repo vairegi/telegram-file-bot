@@ -432,18 +432,15 @@ _USER_HELP = (
     "/whoami — your id + role\n"
     "/favs — posts you saved ❤️\n"
     "/rfavs — remove saved files\n"
+    "/mystats — your personal stats\n"
     "/leaderboard — weekly top fetchers (+ your rank)\n"
-    "/similar on|off — similar-doujinshi recommendations"
+    "/similar on|off — similar-doujinshi recommendations\n"
+    "/browse — browse the library by tags\n"
+    "/cancel — stop a running wizard"
     "</blockquote>\n"
 )
 
-_ADMIN_HELP = (
-    "🛡 <b>LinkGuard:</b> /linkguard on|off · setup &lt;url&gt; &lt;key&gt; · "
-    "refhosts · addrefhost · delrefhost · revoke &lt;slug&gt; · honeypot [n] · "
-    "logs [n] · health\n"
-    "🔗 <b>Shorteners (v5.1):</b> /shorteners · /addshortener (guided: domain → "
-    "API key → title) · /delshortener &lt;index|name&gt;\n"
-    "⏯ /pause &lt;name|index&gt; · /resume &lt;name|index&gt; (all providers, including vplink)\n"
+_ADMIN_HELP_1 = (
     "<b>┌─────────────────┐\n"
     "│  🛠 ADMIN MENU  │\n"
     "└─────────────────┘</b>\n\n"
@@ -455,26 +452,12 @@ _ADMIN_HELP = (
     "/addadmin &lt;id&gt;  /addsuperadmin &lt;id&gt;  /removeadmin &lt;id&gt;  /listadmins\n"
     "/add &lt;chat_id&gt; @user1 … — bulk-add members (userbot)\n"
     "/broadcast — reply to a post to send it to all users (keeps forward tag)\n"
-    "/favsall — top savers leaderboard"
+    "/favsall — top savers leaderboard\n"
+    "/migrate_mongo   /migrate_mongo_status — Turso → MongoDB migration"
     "</blockquote>\n\n"
-    "<b>💾 Backups</b>\n"
-    "<blockquote>"
-    "/addbackup &lt;id&gt;  /removebackup &lt;id&gt;  /listbackup\n"
-    "/backup &lt;id&gt;  /backup10 &lt;id&gt;\n"
-    "/resetbackup [id]  /undoresetbackup &lt;id&gt;  /dltbackup &lt;id&gt;\n"
-    "/pausebackup  /resumebackup  /backupstatus"
-    "</blockquote>\n\n"
-    "<b>💻 MTProto userbot</b>\n"
-    "<blockquote>"
-    "/tgsetapi &lt;api_id&gt; &lt;api_hash&gt;\n"
-    "/tglogin &lt;+phone&gt;   /tgcode &lt;code&gt;   /tgstatus\n"
-    "/backfill_start &lt;chan&gt; [from_id]\n"
-    "/backfill_resume &lt;chan&gt;   /backfill_stop   /backfill_status   /backfill_reset"
-    "</blockquote>\n\n"
-    "<b>⏱ Queue &amp; drip</b>\n"
+    "<b>📚 Posting &amp; queue</b>\n"
     "<blockquote>"
     "/queue  /queueinfo  /peek [N]  /whereami  /find &lt;text&gt;\n"
-    "/browse — browse the library by tags\n"
     "/browse_pin #tag [section] — pin a tag in /browse\n"
     "/browse_unpin #tag [section] — unpin · /browse_pins — list pins\n"
     "/numberoftags N — tags per page in /browse (5-50)\n"
@@ -484,6 +467,13 @@ _ADMIN_HELP = (
     "/skip #N   /skip &lt;link&gt;   /skip_range #A-#B\n"
     "/unskip #N   /jumpto #N   /queue_reset CONFIRM\n"
     "/repost #N   /preview #N   /deletepost #N"
+    "</blockquote>\n\n"
+    "<b>🎨 Watermarks (v5.7)</b>\n"
+    "<blockquote>"
+    "/setwatermark — guided: image/sticker → position → size → opacity → preview\n"
+    "/listwatermarks — every saved watermark with Preview / Delete\n"
+    "One watermark is picked at random for each cover post.\n"
+    "Presets sit 2% inside the edge; Custom asks X then Y (percent of the cover)."
     "</blockquote>\n\n"
     "<b>🛡 Content controls</b>\n"
     "<blockquote>"
@@ -495,27 +485,49 @@ _ADMIN_HELP = (
     "/addbuttontopost &lt;label&gt; - &lt;url&gt; [- red|green|blue] · "
     "/removebuttonfrompost &lt;i&gt; · /listpostbuttons · /clearpostbuttons"
     "</blockquote>\n\n"
-    "<b>🧹 MTProto cleanup</b>\n"
+    "<b>🔗 Shortener gate (v5.1, guided in v5.6)</b>\n"
     "<blockquote>"
-    "/massdlt &lt;chat_id&gt; &lt;start_link&gt; &lt;end_link&gt;\n"
-    "/massdlt_status   /massdlt_stop"
+    "/shortener on|off|status — toggle + inspect the gate\n"
+    "/shorteners — rotation list (index · title · ACTIVE/PAUSED)\n"
+    "/addshortener — guided: domain → API key → title (one full test link)\n"
+    "/delshortener &lt;index|name&gt;   /pause &lt;name|index&gt;   /resume &lt;name|index&gt;\n"
+    "/tokenpersolve N — tokens per solve (1 token = 1 post, default 11)\n"
+    "/setverifytime &lt;hours&gt; — how long one verify unlocks (1–168)\n"
+    "Tokens expire daily at 4:00 AM IST · /mystats shows your balance\n"
+    "/shortenermsg &lt;text&gt; · /shortenerbotmsg &lt;text&gt; · /verifymsg &lt;text&gt;\n"
+    "/shortenerbtn &lt;label&gt; | &lt;url&gt;   /clearshortenerbtns"
+    "</blockquote>\n"
+)
+
+_ADMIN_HELP_2 = (
+    "<b>🛠 ADMIN MENU — continued</b>\n\n"
+    "<b>🚫 Moderation</b>\n"
+    "<blockquote>"
+    "/ban &lt;user_id&gt;   /unban &lt;user_id&gt;   /banlist\n"
+    "/banmessage &lt;html&gt; — custom ban DM (supports HTML)\n"
+    "/verified_users — today's overview\n"
+    "/verified_users &lt;user_id&gt; [page] — one user's solve history\n"
+    "/verified_users 1d…7d [page] — a past IST day (1d = yesterday)\n"
+    "/gift &lt;user_id|all&gt; &lt;N&gt; &lt;message&gt; — add tokens + notify users\n"
+    "/giftstatus &lt;job_id&gt; — credit/notification progress\n"
+    "Anti-bypass: solving faster than 120s = INSTANT BAN (no warnings)"
     "</blockquote>\n\n"
-    "<b>📨 MTProto forward</b>\n"
+    "<b>💻 MTProto userbot</b>\n"
     "<blockquote>"
+    "/tgsetapi &lt;api_id&gt; &lt;api_hash&gt;\n"
+    "/tglogin &lt;+phone&gt;   /tgcode &lt;code&gt;   /tgstatus\n"
+    "/backfill_start &lt;chan&gt; [from_id]\n"
+    "/backfill_resume &lt;chan&gt;   /backfill_stop   /backfill_status   /backfill_reset\n"
+    "/massdlt &lt;chat_id&gt; &lt;start_link&gt; &lt;end_link&gt;   /massdlt_status   /massdlt_stop\n"
     "/forward &lt;dest_id[,dest2,…]&gt; &lt;start_link&gt; &lt;end_link&gt; — range forward (tag kept)\n"
     "/forward_status   /forward_stop   /forward_resume"
     "</blockquote>\n\n"
-    "<b>🔗 Shortener gate (v4.3)</b>\n"
+    "<b>💾 Backups</b>\n"
     "<blockquote>"
-    "/shortener on|off|status — toggle + inspect\n"
-    "/shortenerapi &lt;url&gt; — VPLINK api base (…&amp;url=)\n"
-    "/tokenpersolve N — tokens per solve (1 token = 1 post, default 11)\n"
-    "Tokens expire daily at 4:00 AM IST · /mystats shows your balance\n"
-    "/shortenermsg &lt;text&gt; — landing/overlay heading\n"
-    "/shortenerbotmsg &lt;text&gt; — bot-DM gate text\n"
-    "/verifymsg &lt;text&gt; — post-verify success text\n"
-    "/shortenerbtn &lt;label&gt; | &lt;url&gt; — add secondary button\n"
-    "/clearshortenerbtns — remove all secondary buttons"
+    "/addbackup &lt;id&gt;  /removebackup &lt;id&gt;  /listbackup\n"
+    "/backup &lt;id&gt;  /backup10 &lt;id&gt;\n"
+    "/resetbackup [id]  /undoresetbackup &lt;id&gt;  /dltbackup &lt;id&gt;\n"
+    "/pausebackup  /resumebackup  /backupstatus"
     "</blockquote>\n\n"
     "<b>🎨 /start customization (v4.2)</b>\n"
     "<blockquote>"
@@ -525,28 +537,23 @@ _ADMIN_HELP = (
     "/clearstartbtns — remove buttons\n"
     "/previewstart — preview what users see"
     "</blockquote>\n\n"
-    "<b>🚫 Moderation (v4.4)</b>\n"
-    "<blockquote>"
-    "/ban &lt;user_id&gt;   /unban &lt;user_id&gt;   /banlist\n"
-    "/banmessage &lt;html&gt; — custom ban DM (supports HTML)\n"
-    "/verified_users [user_id] — today's overview / individual verification history\n"
-    "/gift &lt;user_id|all&gt; &lt;N&gt; &lt;message&gt; — add tokens + notify users\n"
-    "/giftstatus &lt;job_id&gt; — credit/notification progress\n"
-    "Anti-bypass: solving faster than 120s = INSTANT BAN (no warnings)"
-    "</blockquote>\n\n"
     "<b>🩺 Diagnostics</b>\n"
     "<blockquote>/debug (shows RAM)   /stats</blockquote>\n"
 )
+
+_ADMIN_HELP = _ADMIN_HELP_1 + _ADMIN_HELP_2
 
 
 @router.message(Command("help"))
 async def cmd_help(msg: Message) -> None:
     await _bootstrap_super(msg.from_user.id)
     uid = msg.from_user.id
+    await msg.reply(_USER_HELP, parse_mode="HTML")
     if (await repo.is_admin(uid)) or uid == settings.super_admin_id:
-        await msg.reply(_USER_HELP + "\n" + _ADMIN_HELP, parse_mode="HTML")
-    else:
-        await msg.reply(_USER_HELP, parse_mode="HTML")
+        # Split in two: Telegram caps one message at 4096 UTF-16 units and the
+        # complete admin list (v5.7) is longer than that.
+        await msg.reply(_ADMIN_HELP_1, parse_mode="HTML")
+        await msg.reply(_ADMIN_HELP_2, parse_mode="HTML")
 
 
 # ------------------------- /whoami -------------------------

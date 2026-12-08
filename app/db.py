@@ -81,6 +81,19 @@ SCHEMA_STATEMENTS: list[str] = [
     )
     """,
 
+    # v5.7: cover watermarks (one row per /setwatermark save; never replaced)
+    """
+    CREATE TABLE IF NOT EXISTS watermarks (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        file_id     TEXT    NOT NULL,
+        position_x  REAL    NOT NULL,
+        position_y  REAL    NOT NULL,
+        size_pct    REAL    NOT NULL,
+        opacity     INTEGER NOT NULL,
+        added_at    TEXT    NOT NULL
+    )
+    """,
+
     """
     CREATE TABLE IF NOT EXISTS favorites (
         user_id  INTEGER NOT NULL,

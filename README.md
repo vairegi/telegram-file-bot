@@ -5,6 +5,27 @@ into one or more **Main Channels**, splitting content into **cover posts** and t
 attached **PDFs**. Users tap **📥 Get File** on a Main-channel cover post to receive
 the cover + its PDFs in a DM, where each PDF has **❤️ Save / 🗑 Remove** buttons.
 
+## What's new in v5.7 — watermarks, day ranges, less baggage
+- **Cover watermarks.** `/setwatermark`: send an image or a static sticker,
+  pick a position (Top-Left / Top-Right / Bottom-Left / Bottom-Right / Center /
+  Custom X/Y), a size (1–100% of the cover width), an opacity (25/50/75/100%
+  or Custom) and confirm on a preview rendered over your newest cover.
+  Every run adds a NEW watermark. `/listwatermarks` previews and deletes them.
+  Posting applies one random watermark per post (0 = untouched); videos and
+  the DM copy stay clean. Applied with Pillow (added to requirements.txt).
+- **`/verified_users 1d … 7d`** — `1d` is yesterday, `2d` the day before …
+  `7d`; optional page number (`/verified_users 2d 2`, 20 users/page). IST days,
+  same table as today's overview. Today's view and per-user history unchanged.
+- **LinkGuard is removed** — admin commands, bot-side client, the `linkguard/`
+  Cloudflare folder and the worker hop in the shortener gate. The gate wraps
+  the deep link with the active provider directly again. Old `linkguard_*`
+  settings are ignored. See `DELETE_FILES_v57.txt`: those files must be
+  deleted on your side, a ZIP cannot do it.
+- **`/shortenerapi` is removed** — `/addshortener` replaces it; the legacy
+  `shortener_api` setting is still read as a last resort.
+- **`/help` reordered and completed** — every registered command is listed,
+  grouped by area, and the bot menu matches.
+
 ## What's new in v5.6 — guided shortener setup
 - `/addshortener` alone now asks **domain → API key → title** and builds the
   API template itself. No pipe separators to remember.
@@ -75,7 +96,7 @@ Already-issued links are not revoked. See `DEPLOYMENT-v54.txt` and
   finish2 referer allowlist. Every failure path still fails open to vplink.
 - Admin: `/shorteners` · `/addshortener` · `/delshortener <index|name>`.
 
-## What's new in v5.0 — LinkGuard "Three-Door" link security
+## v5.0 — LinkGuard "Three-Door" link security (removed in v5.7)
 - Self-hosted **Cloudflare Workers + D1** gate (free tier) in front of the paid
   shortener: every gate button leads to a **Turnstile landing page** (Door 1),
   an **HMAC entry token** (Door 3a), the shortener, and a **guarded exit**
@@ -162,15 +183,17 @@ updates for messages posted **after** the bot became admin. This means:
 
 ## Commands
 
-**Users:** `/start /help /whoami /favs /rfavs <n> /mystats /leaderboard /similar on|off`
+`/help` in the bot is the authoritative list (v5.7 lists every registered
+command, grouped). The main ones:
 
-**Admin:**
-- Channels: `/addchannel <chat_id> <role>`, `/removechannel`, `/listchannels`, `/setlog`, **`/import <from> <to> [chan]`**, `/importone <link>`
-- Posting: `/setcaption`, `/postcaption <text>`, `/filecaption <text>`, `/pauseposting`, `/resumeposting`, `/repost`, `/mpost <link…>`, `/deletepost`
-- Queue/drip: `/queue`, `/queueinfo`, `/setschedule 07:00,19:00 15`, `/scheduleoff`, `/dripnow [N]`, `/setcursor <chan_id> <t.me link>`
-- Content: `/protect 1|0`, `/spoiler 1|0`, `/autodelete <s|off>`
-- /start customization: `/setstart <html>`, `/setstartphoto` (reply to photo), `/setstartbtn <label> | <url>`, `/clearstartbtns`, `/previewstart`
-- Moderation: `/ban`, `/unban`, `/banlist`, `/stats`, `/broadcast`, `/warn`, `/warns`, `/unwarn`
+**Users:** `/start /help /whoami /favs /rfavs /mystats /leaderboard
+/similar on|off /browse`
+
+**Admin:** `/addchannel /removechannel /listchannels /setlog /setcursor`,
+`/queue /queueinfo /peek /setschedule /dripnow /repost /deletepost`,
+`/setwatermark /listwatermarks`, `/shortener /shorteners /addshortener`,
+`/verified_users [1d–7d] [page]`, `/gift /giftstatus`, `/backup*`,
+`/fsub*`, `/setstart*`, `/debug /stats`.
 
 ## Deployment (Render free tier)
 

@@ -1,3 +1,69 @@
+## v5.7 — cover watermarks, /verified_users day ranges, LinkGuard removed (2026-12-08)
+- **Watermarks.** `/setwatermark` is a one-command, five-step wizard: send an
+  image or a static sticker → position (Top-Left / Top-Right / Bottom-Left /
+  Bottom-Right / Center / Custom X/Y) → size 1–100% of the cover width →
+  opacity 25/50/75/100% or Custom 1–100 → preview on the newest published
+  cover with **Save / Start Over / Cancel**. Every run inserts a NEW watermark;
+  an existing one is never replaced. Presets anchor the watermark's matching
+  corner 2% inside the cover edge; Custom X/Y is the watermark's top-left
+  corner as a percentage of the cover, clamped so it cannot leave the picture.
+  The wizard is admin-only, its state lives in MemoryStorage and expires after
+  15 minutes; the shared `/cancel` ends it.
+- **`/listwatermarks`** lists every watermark with its X/Y position, size and
+  opacity, each with **👁 Preview** (rendered on the newest cover) and
+  **🗑 Delete** (with an explicit confirmation).
+- **Posting.** `publish_cover_to_mains()` now picks one random watermark per
+  post before sending: 0 saved = post as-is, 1 = apply it, 2+ = random one.
+  Pillow applies it to photo covers only — video covers, and the cover copy
+  delivered in a user's DM, are never watermarked. Any download/render error
+  fails open and posts the original cover. Watermarked sends keep the caption,
+  buttons, `protect_content` and `has_spoiler` of the normal path, and the
+  watermarked upload is not cached as the cover's `file_id`.
+- Storage is dual-backend and auto-initialised: MongoDB collection
+  `watermarks` (`_id` int from the `watermark_id` counter) and a libsql
+  `watermarks` table, both storing
+  `{file_id, position_x, position_y, size_pct, opacity, added_at}`. `Pillow`
+  was added to requirements.txt.
+- **`/verified_users 1d … 7d`.** `1d` lists the users who verified yesterday,
+  `2d` the day before, up to `7d`; an optional page number follows
+  (`/verified_users 2d 2`, 20 users per page). Days are IST calendar days
+  (midnight–midnight), the same boundaries the v4.9 daily log already used,
+  and the table columns match today's overview. The existing daily records are
+  kept — nothing older than 7 days is deleted, it is just not addressable by
+  this command. Today's overview and the per-user history are unchanged.
+- **LinkGuard removed.** `/linkguard …`, `/lgobserve`, `/lghosts`, `/lgallow`
+  and `/lgclear`, `app/handlers/linkguard_cmds.py`,
+  `app/handlers/lgobserve_cmds.py`, `app/services/linkguard.py`, the whole
+  `linkguard/` folder (worker, schemas, deployment notes, smoke script) and
+  the two LinkGuard test files are deleted. The shortener gate lost its worker
+  hop and again wraps the Telegram deep link with the active provider
+  directly (v4.x behaviour); the ref-host push on provider edits is gone.
+  Existing `linkguard_*` settings rows are ignored, not deleted. The Cloudflare
+  Worker itself lives outside this repo and is now unused.
+- **`/shortenerapi` removed.** `/addshortener` (v5.1, guided since v5.6)
+  replaces it. The legacy `shortener_api` setting is still read as a
+  last-resort provider when the registry is empty, so older deployments keep
+  working — it is simply no longer editable.
+- **`/help` reordered and completed.** General → Setup → Posting & queue →
+  Watermarks → Content controls → Shortener gate → Moderation → MTProto
+  userbot → Backups → /start customization → Diagnostics. The LinkGuard and
+  `/shortenerapi` lines are gone; every registered command is now listed
+  (including `/mystats`, `/migrate_mongo`, `/addadmin`, `/fsub_sync`,
+  `/numberoftags`, `/setwatermark`, `/listwatermarks`). The bot command menus
+  mirror the same change.
+- **Deletions:** a ZIP cannot delete files on the server, so
+  `DELETE_FILES_v57.txt` at the package root lists every path to remove. They
+  must be deleted before Render redeploys — a leftover LinkGuard handler would
+  import a service that no longer exists and the bot would not boot.
+- No new environment variables, no manual DB migration, no credential change.
+- 92 new cases (watermark geometry/opacity/storage/wizard/posting on local
+  MongoDB + libsql, day-range tables and pagination, cleanup/help checks).
+  Full suite: 426 passed with the same five pre-existing failures as pristine
+  HEAD (380 passed there); the same numbers hold when this ZIP is extracted
+  over a clean checkout and the files in DELETE_FILES_v57.txt are removed.
+  `test_nhentai_api_key.py` is excluded from both runs (it targets another
+  project).
+
 ## v5.6 — guided shortener setup and family-compatible endpoints (2026-12-06)
 - `/addshortener` with no arguments now asks three questions instead of
   demanding one pipe-separated line: **domain → API key → title**. The bot

@@ -267,8 +267,27 @@ async def _today_log() -> dict:
     return await repo.get_setting_json(_log_key(), {}) or {}
 
 
-async def build_verified_list() -> tuple[dict, str, int, int]:
-    data = await _today_log()
+DAY_PAGE_SIZE = 20          # v5.7: 20 users per page for /verified_users <n>d
+MAX_DAY_OFFSET = 7         # "/verified_users 1d" … "7d"
+
+
+def _ist_day_of_offset(days: int) -> str:
+    """IST calendar day N days before today (0 = today)."""
+    return _ist_day(time.time() - max(0, int(days)) * 86400)
+
+
+async def build_verified_list(day_offset: int = 0, page: int = 1
+                              ) -> tuple[dict, str, int, int]:
+    """Verification overview.
+
+    day_offset=0 → today since midnight IST (the v4.9 behaviour, unchanged).
+    day_offset=1..7 → one past IST day ("/verified_users 1d" = yesterday),
+    20 users per page. `page` is ignored for today, as before.
+    """
+    offset = max(0, int(day_offset))
+    page = max(1, int(page))
+    day = _ist_day() if offset == 0 else _ist_day_of_offset(offset)
+    data = await repo.get_setting_json(_log_key(day), {}) or {}
     uids = [int(u) for u in data.keys()]
     directory: dict = {}
     try:
@@ -305,12 +324,30 @@ async def build_verified_list() -> tuple[dict, str, int, int]:
     users = len(rows)
     solves = sum(r["count"] for r in rows)
 
+    page_size = TABLE_CELL_LIMIT if offset == 0 else DAY_PAGE_SIZE
+    start = 0 if offset == 0 else (page - 1) * page_size
+    shown = rows[start:start + page_size]
+
+    if offset == 0:
+        title = f"✅ Verified users — {day}"
+        first = (f"✅ <b>Verified users — {day} (since midnight IST): "
+                 f"{users} users · {solves} solves</b>")
+        note = (f"Since midnight IST · {users} users · {solves} solves · "
+                f"File = posts fetched · Count = solves · Tokens expire "
+                f"4:00 AM IST.")
+    else:
+        title = f"✅ Verified users — {day} ({offset}d ago)"
+        first = (f"✅ <b>Verified users — {day} ({offset}d ago): "
+                 f"{users} users · {solves} solves</b> · Page {page}")
+        note = (f"Day {day}, midnight–midnight IST · {users} users · "
+                f"{solves} solves · Page {page} · File = posts fetched · "
+                f"Count = solves · Tokens expire 4:00 AM IST.")
+
     cells: list[list[dict]] = []
-    plain = [f"✅ <b>Verified users — {_ist_day()} (since midnight IST): "
-             f"{users} users · {solves} solves</b>", "<pre>",
+    plain = [first, "<pre>",
              f"{'#':<3} {'Name':<18} {'Elap':<6} {'File':<5} {'Link':<9} "
              f"{'Solve':<6} {'Tok':<4}"]
-    for i, r in enumerate(rows[:TABLE_CELL_LIMIT], 1):
+    for i, r in enumerate(shown, start + 1):
         el = f"{int(r['elapsed'])}s" if r.get("elapsed") is not None else "—"
         cells.append([
             _cell(str(i)),
@@ -325,14 +362,17 @@ async def build_verified_list() -> tuple[dict, str, int, int]:
                      f"{escape(r['link_type']):<9} {r['count']:<6} {r['tokens']:<4}")
     plain.append("</pre>")
     plain.extend(profile_html(r["uid"], r["name"], r.get("username"))
-                 for r in rows[:TABLE_CELL_LIMIT])
-    if users > TABLE_CELL_LIMIT:
-        plain.append(f"… and {users - TABLE_CELL_LIMIT} more.")
-    rm = _wrap(f"✅ Verified users — {_ist_day()}",
-               rich_table(VCOLUMNS, cells),
-               f"Since midnight IST · {users} users · {solves} solves · "
-               f"File = posts fetched · Count = solves · Tokens expire "
-               f"4:00 AM IST.")
+                 for r in shown)
+    if offset == 0:
+        if users > TABLE_CELL_LIMIT:
+            plain.append(f"… and {users - TABLE_CELL_LIMIT} more.")
+    elif page * page_size < users:
+        plain.append(f"… and {users - page * page_size} more.")
+    rm = _wrap(title, rich_table(VCOLUMNS, cells), note)
+    if offset and page * page_size < users:
+        hint = f"Next: /verified_users {offset}d {page + 1}"
+        rm["blocks"].append(browse.block_paragraph(hint))
+        plain.append(hint)
     return rm, "\n".join(plain), users, solves
 
 
